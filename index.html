@@ -92,7 +92,8 @@ li button{width:40px;height:40px;color:var(--dim);font-size:20px;flex:none}
 {
 const $ = id => document.getElementById(id);
 const PLAY = '<path d="M8 5v14l11-7z"/>', PAUSE = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
-let q = [], i = -1, player = null, ready = false, shuffle = false, repeat = false, dragging = false;
+let q = [], i = -1, player = null, ready = false, shuffle = false, repeat = false, dragging = false, started = false;
+const HINT = 'First time: tap the video picture once to start. After that the buttons work.';
 
 try { const s = JSON.parse(localStorage.getItem('tubeq') || '{}'); q = s.q || []; i = s.i ?? -1; shuffle = !!s.shuffle; repeat = !!s.repeat; } catch (e) {}
 const save = () => { try { localStorage.setItem('tubeq', JSON.stringify({ q, i, shuffle, repeat })); } catch (e) {} };
@@ -114,16 +115,19 @@ function render() {
   $('list').innerHTML = q.length ? q.map((t, k) => `<li class="${k === i ? 'cur' : ''}"><span class="n">${k + 1}</span><span class="t" data-k="${k}">${esc(t.title || t.id)}</span><button data-up="${k}" aria-label="Move up">↑</button><button data-del="${k}" aria-label="Remove">×</button></li>`).join('')
     : '<li class="empty">Queue is empty. Paste a song, video or playlist link above.</li>';
   $('shuf').classList.toggle('on', shuffle); $('rep').classList.toggle('on', repeat);
-  const t = q[i]; $('title').textContent = t ? (t.title || 'Loading…') : 'Nothing playing';
-  $('sub').textContent = t ? `Track ${i + 1} of ${q.length}` : 'Paste a YouTube link below';
+  const t = q[i]; $('title').textContent = t ? (t.title || `Track ${i + 1}`) : 'Nothing playing';
+  $('sub').textContent = !t ? 'Paste a YouTube link below' : started ? `Track ${i + 1} of ${q.length}` : 'Tap the video picture to start';
 }
 
 function load(k, autoplay = true) {
   if (!q.length) return;
   i = (k + q.length) % q.length; save(); render();
   if (!ready) return;
-  autoplay ? player.loadVideoById(q[i].id) : player.cueVideoById(q[i].id);
+  // iPhone blocks starting playback from outside the video until it has been tapped once
+  (autoplay && started) ? player.loadVideoById(q[i].id) : player.cueVideoById(q[i].id);
+  if (!started) $('msg').textContent = HINT;
 }
+const grabTitle = () => { try { const d = player.getVideoData(); if (q[i] && d && d.title && q[i].title !== d.title) { q[i].title = d.title; save(); render(); } } catch (e) {} };
 function next(auto) {
   if (!q.length) return;
   if (shuffle && q.length > 1) { let k; do k = Math.floor(Math.random() * q.length); while (k === i); return load(k); }
@@ -137,11 +141,12 @@ window.onYouTubeIframeAPIReady = () => {
     width: 200, height: 200, videoId: q[i]?.id,
     playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
     events: {
-      onReady: () => { ready = true; },
+      onReady: () => { ready = true; if (q[i]) { player.cueVideoById(q[i].id); if (!started) $('msg').textContent = HINT; } },
       onStateChange: e => {
         $('pico').innerHTML = e.data === 1 ? PAUSE : PLAY;
         $('play').setAttribute('aria-label', e.data === 1 ? 'Pause' : 'Play');
-        if (e.data === 1 || e.data === 5) { const d = player.getVideoData(); if (q[i] && d.title && q[i].title !== d.title) { q[i].title = d.title; save(); render(); } }
+        if (e.data === 1 && !started) { started = true; $('msg').textContent = ''; render(); }
+        grabTitle(); setTimeout(grabTitle, 800);
         if (e.data === 0) next(true);
       },
       onError: () => { $('msg').textContent = 'That one can’t be played here (the uploader blocked embedding). Skipping.'; setTimeout(() => next(true), 1500); }
@@ -179,6 +184,7 @@ $('form').onsubmit = e => {
 $('play').onclick = () => {
   if (!ready) return;
   if (i < 0 && q.length) return load(0);
+  if (!started) $('msg').textContent = HINT;
   player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
 };
 $('next').onclick = () => next(false);
